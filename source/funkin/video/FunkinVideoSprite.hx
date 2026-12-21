@@ -64,7 +64,13 @@ class FunkinVideoSprite extends FlxVideoSprite
 	 */
 	public static function init()
 	{
+		#if (mac || macos)
+		// hxvlc appends these options after its default reset-plugins-cache switch.
+		// Discover the bundled codecs in memory, never create plugins.dat inside the signed .app.
+		hxvlc.util.Handle.init(["--no-reset-plugins-cache", "--no-plugins-cache", "--plugins-scan"]);
+		#else
 		hxvlc.util.Handle.init();
+		#end
 	}
 	
 	/**
