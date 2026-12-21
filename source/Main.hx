@@ -38,6 +38,10 @@ class Main extends Sprite
 	public function new()
 	{
 		super();
+		#if ((mac || macos) && !ASSET_REDIRECT)
+		funkin.utils.MacFiles.prepare();
+		funkin.Paths.DEFAULT_FONT = funkin.Paths.font("vcr.ttf", false);
+		#end
 		
 		funkin.Mods.updateModList();
 		funkin.Mods.loadTopMod();
@@ -72,6 +76,9 @@ class Main extends Sprite
 		DebugDisplay.init();
 		
 		FlxG.signals.gameResized.add(onResize);
+		#if ((mac || macos) && legacy_mac_ci)
+		funkin.utils.MacSmoke.install();
+		#end
 		
 		#if DISABLE_TRACES
 		haxe.Log.trace = (v:Dynamic, ?infos:haxe.PosInfos) -> {}

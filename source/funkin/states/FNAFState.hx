@@ -1039,6 +1039,9 @@ class FNAFState extends MusicBeatState
 			});
 			
 			var vidPath = Paths.video(key);
+			#if ((mac || macos) && !ASSET_REDIRECT)
+			var loadPath:Null<String> = funkin.utils.MacFiles.fileVideo(vidPath, key);
+			#else
 			var loadPath:String = null;
 			if (vidPath != null && FunkinAssets.exists(vidPath))
 			{
@@ -1052,6 +1055,7 @@ class FNAFState extends MusicBeatState
 					loadPath = dest;
 				}
 			}
+			#end
 			
 			if (loadPath != null && secretVideo.load(loadPath))
 			{
@@ -1143,6 +1147,9 @@ class FNAFState extends MusicBeatState
 			});
 			
 			var vidPath = Paths.video(Paths.sanitize(key));
+			#if ((mac || macos) && !ASSET_REDIRECT)
+			var loadPath:Null<String> = funkin.utils.MacFiles.fileVideo(vidPath, key);
+			#else
 			var loadPath:String = null;
 			if (vidPath != null && FunkinAssets.exists(vidPath))
 			{
@@ -1156,6 +1163,7 @@ class FNAFState extends MusicBeatState
 					loadPath = dest;
 				}
 			}
+			#end
 			
 			var videoOptions = key == 'hellscape' ? [FunkinVideoSprite.muted] : null;
 			if (loadPath != null && secretVideo.load(loadPath, videoOptions))

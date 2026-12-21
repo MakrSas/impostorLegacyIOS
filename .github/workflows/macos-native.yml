@@ -7,7 +7,7 @@ permissions:
   contents: read
 concurrency:
   group: legacy-macos-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   apple-silicon:
     runs-on: macos-15
@@ -23,10 +23,9 @@ jobs:
         run: |
           set -eu
           test "$(uname -m)" = arm64
-          xcode=$(find /Applications -maxdepth 1 -name 'Xcode_16*.app' | sort -V | tail -1)
-          test -d "$xcode/Contents/Developer"
-          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
-          DEVELOPER_DIR="$xcode/Contents/Developer" xcodebuild -version
+          sdk=$(python3 -c 'from pathlib import Path; import re,subprocess; a=list(Path("/Applications").glob("Xcode_16*.app")); print(str(max(a,key=lambda p:tuple(map(int,re.findall(r"[0-9]+",p.name))))/"Contents"/"Developer") if a else subprocess.check_output(["xcode-select","-p"],text=True).strip())')
+          echo "DEVELOPER_DIR=$sdk" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$sdk" xcodebuild -version
       - uses: krdlab/setup-haxe@160f82987cab047657781db74943ea848e261e78
         with:
           haxe-version: 4.3.7
@@ -52,25 +51,31 @@ jobs:
           haxe --version
           haxelib list
       - name: Compile the real desktop game and bundled Security DLC
-        run: haxelib run lime build Project.xml mac -arm64 -D HXCPP_ARM64 -D DLC -release
-      - name: Check CPU and game data, then preserve app bundle structure
-        shell: bash
+        run: haxelib run lime build Project.xml mac -arm64 -D HXCPP_ARM64 -D DLC -D legacy_mac_ci -release
+      - name: Audit every tracked asset, Mach-O, and runtime dependency, then sign
         run: |
           set -euo pipefail
+          mkdir -p port-qa
           app="$(find export/release -name ImpostorLegacy.app -type d -print -quit)"
           test -n "$app"
-          bin=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Contents/Info.plist")
-          lipo -verify_arch arm64 "$app/Contents/MacOS/$bin"
-          otool -L "$app/Contents/MacOS/$bin"
-          test -s "$app/Contents/Resources/assets/songs/sabotage/Inst.ogg"
-          test -s "$app/Contents/Resources/assets/songs/sabotage/data/normal.json"
-          test -s "$app/Contents/Resources/assets/videos/intro.mp4"
-          test -s "$app/Contents/Resources/content/securitydlc/meta.json"
-          cp LICENSE "$app/Contents/Resources/UPSTREAM-LICENSE.txt"
-          codesign --force --deep --sign - "$app"
-          codesign --verify --deep --strict --verbose=2 "$app"
+          python3 tools/macos/package.py --app "$app" --report port-qa/manifest.json
           ditto -c -k --sequesterRsrc --keepParent "$app" ImpostorLegacy-macOS-arm64.zip
           shasum -a 256 ImpostorLegacy-macOS-arm64.zip > SHA256SUMS.txt
+      - name: Launch the distribution archive, play a real Story song and test saves after relaunch
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          testdir="$(mktemp -d "$RUNNER_TEMP/Legacy Smoke With Spaces.XXXXXX")"
+          ditto -x -k ImpostorLegacy-macOS-arm64.zip "$testdir"
+          app="$(find "$testdir" -name ImpostorLegacy.app -type d -print -quit)"
+          python3 tools/macos/smoke.py "$app" port-qa
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && !cancelled()
+        with:
+          name: macOS-native-QA
+          path: port-qa
+          if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: VS-IMPOSTOR-LEGACY-macOS-arm64

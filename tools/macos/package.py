@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Package explicitly tracked upstream data; audit every physical Mach-O and relative install name."""
+import argparse, collections, hashlib, json, os, plistlib, re, shutil, struct, subprocess, sys
+from pathlib import Path
+
+SOURCES = {"assets/legacy": "assets", "assets/embeds": "assets", "content/securitydlc": "content/securitydlc"}
+UNUSED_VLC = {"libmacosx_plugin.dylib": "standalone VLC.app UI/Sparkle",
+              "libosx_notifications_plugin.dylib": "standalone Growl notifications"}
+def git(*args):
+    return subprocess.check_output(["git", *args])
+def files():
+    paths={}
+    normalized={}
+    import unicodedata
+    for base,dst in SOURCES.items():
+        for raw in git("ls-files", "-z", "--", base).split(b"\0"):
+            if not raw: continue
+            p=Path(os.fsdecode(raw))
+            dest=Path(dst) / p.relative_to(base)
+            canon=unicodedata.normalize("NFD",str(dest)).casefold()
+            if canon in normalized: raise ValueError(f"case or Unicode path collision: {p} vs {normalized[canon]}")
+            normalized[canon]=p
+            paths[dest]=p
+    return paths
+def count(paths):
+    stats={}
+    for name,prefix in [("base","assets/songs"),("security","content/securitydlc/songs")]:
+        roots=sorted({d.parent for d in paths if d.name=="Inst.ogg" and Path(prefix) in d.parents})
+        no_charts=[str(d) for d in roots if not any(k.parent==d/"data" and k.suffix==".json" and k.name!="events.json" for k in paths)]
+        if no_charts: raise ValueError(f"instrumentals without charts: {no_charts}")
+        stats[name+"_songs"]=len(roots)
+    if stats!={"base_songs":57,"security_songs":5}:
+        raise ValueError(f"song inventory differs from pinned upstream: {stats}")
+    return stats
+def digest(p):
+    h=hashlib.sha256()
+    with p.open("rb") as f:
+        for chunk in iter(lambda:f.read(1024*1024),b""): h.update(chunk)
+    return h.digest()
+def cmd(*args):
+    return subprocess.check_output(list(map(str,args)),text=True)
+def require(cond,msg):
+    if not cond: raise ValueError(msg)
+def collect_deps(app,main):
+    magic={"feedface","cefaedfe","feedfacf","cffaedfe","cafebabe","bebafeca","cafebabf","bfbafeca"}
+    paths=[]
+    macos=main.parent
+    for root in (macos,app/"Contents/Frameworks",app/"Contents/PlugIns"):
+        if not root.exists(): continue
+        for p in root.rglob("*"):
+            if not p.is_file() or p.is_symlink(): continue
+            with p.open("rb") as f: prefix=f.read(4).hex()
+            if prefix in magic: paths.append(p)
+    require(main in paths, "main is not Mach-O")
+    for p in paths: cmd("lipo", "-verify_arch", "arm64", p)
+    def expand(name,owner):
+        return name.replace("@executable_path",str(macos)).replace("@loader_path",str(owner.parent))
+    def rpaths(p):
+        return [Path(expand(i,p)).resolve() for i in re.findall(r"cmd LC_RPATH\s+cmdsize \d+\s+path (.+?) \(offset \d+\)",cmd("otool","-arch","arm64","-l",p))]
+    mainr=rpaths(main)
+    for p in paths:
+        dirs=mainr+rpaths(p)
+        for line in cmd("otool","-arch","arm64","-L",p).splitlines()[1:]:
+            dep=line.strip().split(" (compatibility version")[0]
+            if dep.startswith(("/System/Library/","/usr/lib/")): continue
+            # The first output line in a dylib can be LC_ID_DYLIB (its own install name).
+            if p.suffix in (".dylib",".ndll") and Path(dep).name==p.name: continue
+            if dep.startswith("@rpath/"):
+                candidates=[d/dep[7:] for d in dirs]
+            elif dep.startswith(("@loader_path/","@executable_path/")):
+                candidates=[Path(expand(dep,p))]
+            else: candidates=[]
+            require(any(c.exists() and c.resolve().is_relative_to(app) for c in candidates),f"{p.name}: non-bundled dependency {dep}; candidates={candidates}")
+    return paths
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--inventory",action="store_true")
+    parser.add_argument("--app",type=Path); parser.add_argument("--report",type=Path)
+    args=parser.parse_args()
+    paths=files()
+    stats={"tracked_source_files":len(paths),**count(paths)}
+    if args.inventory: print(json.dumps(stats)); return
+    require(sys.platform=="darwin" and args.app and args.report, "requires macOS, --app and --report")
+    app=args.app.resolve()
+    res=app/"Contents/Resources"
+    require(app.suffix==".app" and res.is_dir(),f"missing bundle: {app}")
+    info=plistlib.loads((app/"Contents/Info.plist").read_bytes())
+    main=app/"Contents/MacOS"/info["CFBundleExecutable"]
+    sha=hashlib.sha256()
+    # Engine deliberately uses native directory enumeration as well as OpenFL's asset manifest.
+    # Embeds are kept embedded and are additionally materialized for that path.
+    for dest,src in sorted(paths.items()):
+        out=res/dest
+        require(not src.is_symlink() and src.is_file(),f"missing tracked source: {src}")
+        with src.open("rb") as f: prefix=f.read(50)
+        require(not prefix.startswith(b"version https://git-lfs.github.com/spec/"),f"unfetched LFS object: {src}")
+        expected=digest(src)
+        if not out.is_file() or out.stat().st_size != src.stat().st_size or digest(out)!=expected:
+            out.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copyfile(src,out)
+        require(out.is_file() and digest(out)==expected,f"asset mismatch: {dest}")
+        sha.update(str(dest).encode()+b"\0"+expected)
+    require((res/"assets/videos/intro.mp4").stat().st_size>10000, "missing intro video")
+    require((res/"content/securitydlc/meta.json").is_file(), "missing DLC package")
+    # Only remove the standalone VLC GUI and legacy desktop-notification interfaces. hxvlc uses
+    # libvlc directly, supplies its own video surface, and never opens a VLC.app Cocoa interface.
+    for name in UNUSED_VLC:
+        p=main.parent/"plugins"/name
+        if p.is_file(): p.unlink()
+    require((main.parent/"lib/libvlc.dylib").is_file(),"libvlc is missing")
+    require(any((main.parent/"plugins").glob("*avcodec*")), "VLC decoder is missing")
+    notices=res/"ThirdPartyNotices"
+    notices.mkdir(exist_ok=True)
+    shutil.copyfile("LICENSE",notices/"ImpostorLegacy-LICENSE.txt")
+    # Preserve license/notice texts shipped by the installed libraries without copying binaries.
+    for entry in Path(".haxelib").glob("*"):
+        if not entry.is_dir(): continue
+        for version in entry.iterdir():
+            if not version.is_dir(): continue
+            for file in version.iterdir():
+                if file.is_file() and file.name.lower().startswith(("license","copying","notice")):
+                    shutil.copyfile(file,notices/f"{entry.name}-{file.name}")
+    bins=collect_deps(app,main)
+    for p in sorted(bins,key=lambda p:len(p.parts),reverse=True):
+        if p!=main: cmd("codesign","--force","--sign","-",p)
+    cmd("codesign","--force","--sign","-",app)
+    cmd("codesign","--verify","--strict","--deep",app)
+    stats.update({"git_commit":git("rev-parse","HEAD").decode().strip(),"asset_tree_sha256":sha.hexdigest(),
+                  "arm64_mach_objects":len(bins),"standalone_vlc_interfaces_not_used":UNUSED_VLC})
+    args.report.write_text(json.dumps(stats,indent=2)+"\n")
+    print(json.dumps(stats,indent=2))
+if __name__=="__main__": main()

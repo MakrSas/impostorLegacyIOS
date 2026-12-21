@@ -107,11 +107,20 @@ class Mods
 	/**
 	 * makes `modsList.txt` in the case it doesnt exist
 	 */
+	static function modsListPath():String
+	{
+		#if ((mac || macos) && !ASSET_REDIRECT)
+		return funkin.utils.MacFiles.listFile();
+		#else
+		return 'modsList.txt';
+		#end
+	}
+
 	static function ensureModsListExists()
 	{
-		if (!FunkinAssets.exists('modsList.txt'))
+		if (!FunkinAssets.exists(modsListPath()))
 		{
-			File.saveContent('modsList.txt', '');
+			File.saveContent(modsListPath(), '');
 		}
 	}
 	
@@ -142,7 +151,8 @@ class Mods
 	{
 		var list:Array<String> = [];
 		#if MODS_ALLOWED
-		var modsFolder:String = Paths.mods();
+		var roots = #if ((mac || macos) && !ASSET_REDIRECT) funkin.utils.MacFiles.roots() #else [Paths.mods()] #end;
+		for (modsFolder in roots)
 		if (FileSystem.exists(modsFolder))
 		{
 			for (folder in FileSystem.readDirectory(modsFolder))
@@ -249,7 +259,7 @@ class Mods
 		
 		var write:Bool = false;
 		
-		for (mod in CoolUtil.coolTextFile('modsList.txt'))
+		for (mod in CoolUtil.coolTextFile(modsListPath()))
 		{
 			final dat:Array<String> = mod.split('|');
 			final folder:String = dat[0], modEnabled:Bool = (dat[1] == '1');
@@ -306,7 +316,7 @@ class Mods
 			fileStr += '$mod|${enabled.contains(mod) ? '1' : '0'}';
 		}
 		
-		File.saveContent('modsList.txt', fileStr);
+		File.saveContent(modsListPath(), fileStr);
 	}
 	
 	public static function loadTopMod()

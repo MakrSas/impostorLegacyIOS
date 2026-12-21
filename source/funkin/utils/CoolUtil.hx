@@ -147,7 +147,9 @@ class CoolUtil
 	
 	inline public static function openFolder(folder:String, absolute:Bool = false)
 	{
-		#if sys
+		#if ((mac || macos) && !ASSET_REDIRECT)
+		Sys.command("/usr/bin/open", [absolute ? folder : funkin.utils.MacFiles.folder(folder)]);
+		#elseif sys
 		if (!absolute) folder = Sys.getCwd() + '$folder';
 		
 		folder = folder.replace('/', '\\');

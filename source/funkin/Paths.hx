@@ -304,6 +304,10 @@ class Paths
 	 */
 	public static function getModFolder(path:String, ?exclude:String):String
 	{
+		#if ((mac || macos) && !ASSET_REDIRECT)
+		var userRoot = funkin.utils.MacFiles.userContent() + '/';
+		if (StringTools.startsWith(path, userRoot)) path = 'content/' + path.substr(userRoot.length);
+		#end
 		final contentIndex:Int = path.indexOf('content/');
 		if (contentIndex == -1) return '';
 		
@@ -471,7 +475,11 @@ class Paths
 	 */
 	public static inline function mods(key:String = ''):String
 	{
+		#if ((mac || macos) && !ASSET_REDIRECT)
+		return funkin.utils.MacFiles.modPath(key);
+		#else
 		return '$MODS_DIRECTORY/' + key;
+		#end
 	}
 	
 	/**

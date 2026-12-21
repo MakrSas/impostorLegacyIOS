@@ -120,7 +120,10 @@ class Logger
 	public static function writeDump(content:String, folder:String, fileName:String) // this isnt really a log.
 	{
 		#if sys
-		if (!FileSystem.exists(folder) && !FileSystem.isDirectory(folder))
+		#if ((mac || macos) && !ASSET_REDIRECT)
+		if (!haxe.io.Path.isAbsolute(folder)) folder = haxe.io.Path.join([funkin.utils.MacFiles.data(), folder]);
+		#end
+		if (!FileSystem.exists(folder))
 		{
 			FileSystem.createDirectory(folder);
 		}
