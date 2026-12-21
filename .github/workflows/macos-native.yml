@@ -37,11 +37,11 @@ jobs:
       - uses: krdlab/setup-haxe@160f82987cab047657781db74943ea848e261e78
         with:
           haxe-version: 4.3.7
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
         id: deps
         with:
           path: .haxelib
-          key: legacy-macos-${{ matrix.runner }}-apple-target-tools-v2-${{ hashFiles('.hxpkg') }}
+          key: legacy-macos-${{ matrix.runner }}-apple-target-tools-v3-${{ hashFiles('.hxpkg') }}
       - name: Install locked upstream libraries and build Lime's desktop toolchain
         shell: bash
         run: |
@@ -50,7 +50,21 @@ jobs:
           if [[ '${{ steps.deps.outputs.cache-hit }}' != true ]]; then
             haxelib --never install hxcpp
             haxelib --never install hxpkg
-            haxelib run hxpkg install
+            # hxpkg can silently leave a missing package and still return success.
+            if ! haxelib run hxpkg install; then echo "Validating the locked libraries explicitly"; fi
+            hxrev=bfe01edc20cdc54fe7f54f1f2124b8959646144c
+            hx="$GITHUB_WORKSPACE/.haxelib/hxcpp/git"
+            if [[ "$(git -C "$hx" rev-parse --verify HEAD 2>/dev/null || true)" != "$hxrev" ]]; then
+              hx="$GITHUB_WORKSPACE/.haxelib/_pinned_hxcpp"
+              mkdir -p "$hx"
+              curl -fL --retry 4 "https://codeload.github.com/FunkinCrew/hxcpp/tar.gz/$hxrev" -o "$RUNNER_TEMP/legacy-hxcpp.tar.gz"
+              printf '%s  %s\n' bf8c7ae7978f911b676ca6f485b813416761ec3da0a7c1c5dc8d825a4381302a "$RUNNER_TEMP/legacy-hxcpp.tar.gz" | shasum -a 256 -c -
+              tar -xzf "$RUNNER_TEMP/legacy-hxcpp.tar.gz" -C "$hx" --strip-components 1
+            fi
+            haxelib dev hxcpp "$hx"
+            (cd "$hx/tools/hxcpp" && haxe compile.hxml)
+            haxelib path hxcpp
+            python3 -c 'import json, subprocess; [subprocess.run(["haxelib","path",p["name"]],check=True,stdout=subprocess.DEVNULL) for p in json.load(open(".hxpkg"))[0]["pkgs"]]'
             for pkg in format hxp svg; do haxelib --never install "$pkg"; done
             git -C .haxelib/lime/git submodule update --init --recursive --depth 1 --jobs 6
             python3 tools/macos/toolchain.py
@@ -60,6 +74,12 @@ jobs:
           fi
           haxe --version
           haxelib list
+      - name: Keep the successfully built toolchain even if a later game test fails
+        if: steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: .haxelib
+          key: legacy-macos-${{ matrix.runner }}-apple-target-tools-v3-${{ hashFiles('.hxpkg') }}
       - name: Compile the real desktop game and bundled Security DLC
         run: haxelib run lime build Project.xml mac -arm64 -D HXCPP_ARM64 -D DLC -D legacy_mac_ci -release
       - name: Audit every tracked asset, Mach-O, and runtime dependency, then sign
