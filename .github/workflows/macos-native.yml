@@ -1,0 +1,82 @@
+name: Legacy • native macOS
+on:
+  push:
+    branches: [port/macos-native-legacy]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: legacy-macos-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  apple-silicon:
+    runs-on: macos-15
+    timeout-minutes: 115
+    env:
+      HXCPP_COMPILE_THREADS: '3'
+      MACOSX_DEPLOYMENT_TARGET: '12.0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Confirm native runner and choose an installed Xcode 16 SDK
+        run: |
+          set -eu
+          test "$(uname -m)" = arm64
+          xcode=$(find /Applications -maxdepth 1 -name 'Xcode_16*.app' | sort -V | tail -1)
+          test -d "$xcode/Contents/Developer"
+          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$xcode/Contents/Developer" xcodebuild -version
+      - uses: krdlab/setup-haxe@160f82987cab047657781db74943ea848e261e78
+        with:
+          haxe-version: 4.3.7
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        id: deps
+        with:
+          path: .haxelib
+          key: legacy-macos-arm64-sdk16-tools-v1-${{ hashFiles('.hxpkg') }}
+      - name: Install locked upstream libraries and build Lime's desktop toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          haxelib setup "$HOME/haxelib"
+          if [[ '${{ steps.deps.outputs.cache-hit }}' != true ]]; then
+            haxelib --never install hxcpp
+            haxelib --never install hxpkg
+            haxelib run hxpkg install
+            for pkg in format hxp svg; do haxelib --never install "$pkg"; done
+            git -C .haxelib/lime/git submodule update --init --recursive --jobs 6
+            haxelib run lime rebuild tools
+            haxelib run lime rebuild macos -arm64
+          fi
+          haxe --version
+          haxelib list
+      - name: Compile the real desktop game and bundled Security DLC
+        run: haxelib run lime build Project.xml mac -arm64 -D HXCPP_ARM64 -D DLC -release
+      - name: Check CPU and game data, then preserve app bundle structure
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$(find export/release -name ImpostorLegacy.app -type d -print -quit)"
+          test -n "$app"
+          bin=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Contents/Info.plist")
+          lipo -verify_arch arm64 "$app/Contents/MacOS/$bin"
+          otool -L "$app/Contents/MacOS/$bin"
+          test -s "$app/Contents/Resources/assets/songs/sabotage/Inst.ogg"
+          test -s "$app/Contents/Resources/assets/songs/sabotage/data/normal.json"
+          test -s "$app/Contents/Resources/assets/videos/intro.mp4"
+          test -s "$app/Contents/Resources/content/securitydlc/meta.json"
+          cp LICENSE "$app/Contents/Resources/UPSTREAM-LICENSE.txt"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" ImpostorLegacy-macOS-arm64.zip
+          shasum -a 256 ImpostorLegacy-macOS-arm64.zip > SHA256SUMS.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: VS-IMPOSTOR-LEGACY-macOS-arm64
+          path: |
+            ImpostorLegacy-macOS-arm64.zip
+            SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
