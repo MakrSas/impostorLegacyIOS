@@ -11,6 +11,7 @@ import funkin.FunkinAssets;
 class MacFiles
 {
 	static var storage:Null<String>;
+	static var ready = false;
 	public static function prepare():Void
 	{
 		var executable = FileSystem.fullPath(Sys.programPath());
@@ -19,6 +20,7 @@ class MacFiles
 		if (!FileSystem.exists(Path.join([resources, "assets"])))
 			throw 'Game assets are missing from $resources. Move the entire .app, not its executable.';
 		Sys.setCwd(resources);
+		ready = true;
 		FileSystem.createDirectory(userContent());
 	}
 
@@ -40,6 +42,9 @@ class MacFiles
 
 	public static function modPath(key:String):String
 	{
+		// Haxe static field initializers (notably Paths.DEFAULT_FONT) can run before
+		// Lime has installed application metadata. Do not poison its cached storage directory.
+		if (!ready) return Path.join(["content", key]);
 		if (key == "") return userContent();
 		// Treat each installed mod as a package: a user copy overrides its bundled version.
 		var first = key.split("/")[0];
