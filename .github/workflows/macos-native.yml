@@ -10,7 +10,14 @@ concurrency:
   cancel-in-progress: true
 jobs:
   apple-silicon:
-    runs-on: macos-15
+    name: ${{ matrix.job }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: macos-26, cpu: arm64, job: Apple Silicon native build and gameplay}
+          - {runner: macos-15-intel, cpu: x86_64, job: Intel host building the same arm64 app}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 115
     env:
       HXCPP_COMPILE_THREADS: '3'
@@ -19,12 +26,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Confirm native runner and choose an installed Xcode 16 SDK
+      - name: Confirm the runner architecture and choose a supported SDK
         run: |
           set -eu
-          test "$(uname -m)" = arm64
+          test "$(uname -m)" = '${{ matrix.cpu }}'
           sdk=$(python3 -c 'from pathlib import Path; import re,subprocess; a=list(Path("/Applications").glob("Xcode_16*.app")); print(str(max(a,key=lambda p:tuple(map(int,re.findall(r"[0-9]+",p.name))))/"Contents"/"Developer") if a else subprocess.check_output(["xcode-select","-p"],text=True).strip())')
           echo "DEVELOPER_DIR=$sdk" >> "$GITHUB_ENV"
+          uname -sm; df -h "$GITHUB_WORKSPACE"
           DEVELOPER_DIR="$sdk" xcodebuild -version
       - uses: krdlab/setup-haxe@160f82987cab047657781db74943ea848e261e78
         with:
@@ -33,7 +41,7 @@ jobs:
         id: deps
         with:
           path: .haxelib
-          key: legacy-macos-arm64-sdk16-tools-v1-${{ hashFiles('.hxpkg') }}
+          key: legacy-macos-${{ matrix.runner }}-apple-target-tools-v2-${{ hashFiles('.hxpkg') }}
       - name: Install locked upstream libraries and build Lime's desktop toolchain
         shell: bash
         run: |
@@ -44,8 +52,10 @@ jobs:
             haxelib --never install hxpkg
             haxelib run hxpkg install
             for pkg in format hxp svg; do haxelib --never install "$pkg"; done
-            git -C .haxelib/lime/git submodule update --init --recursive --jobs 6
+            git -C .haxelib/lime/git submodule update --init --recursive --depth 1 --jobs 6
+            python3 tools/macos/toolchain.py
             haxelib run lime rebuild tools
+            if [[ "$(uname -m)" == x86_64 ]]; then haxelib run lime rebuild macos -64; fi
             haxelib run lime rebuild macos -arm64
           fi
           haxe --version
@@ -62,6 +72,7 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent "$app" ImpostorLegacy-macOS-arm64.zip
           shasum -a 256 ImpostorLegacy-macOS-arm64.zip > SHA256SUMS.txt
       - name: Launch the distribution archive, play a real Story song and test saves after relaunch
+        if: matrix.cpu == 'arm64'
         timeout-minutes: 10
         run: |
           set -euo pipefail
@@ -72,13 +83,13 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always() && !cancelled()
         with:
-          name: macOS-native-QA
+          name: macOS-QA-${{ matrix.cpu }}
           path: port-qa
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: VS-IMPOSTOR-LEGACY-macOS-arm64
+          name: ${{ matrix.cpu == 'arm64' && 'VS-IMPOSTOR-LEGACY-macOS-arm64' || 'VS-IMPOSTOR-LEGACY-arm64-crossbuilt-NOT-runtime-tested' }}
           path: |
             ImpostorLegacy-macOS-arm64.zip
             SHA256SUMS.txt
