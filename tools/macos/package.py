@@ -115,8 +115,34 @@ def main():
     for name in UNUSED_VLC:
         p=main.parent/"plugins"/name
         if p.is_file(): p.unlink()
+    excluded_accelerators={}
+    if args.arch=="arm64":
+        # VLC 3.0's six MMX/SSE2 color converters contain Intel code only. Their generic
+        # converters are bundled by hxvlc too. Never discard arbitrary incompatible code.
+        for stem in ("i420_rgb","i420_yuy2","i422_yuy2"):
+            generic=main.parent/"plugins"/f"lib{stem}_plugin.dylib"
+            require(generic.is_file() and args.arch in cmd("lipo",generic,"-archs").split(),
+                    f"No native {stem} color-conversion implementation: {generic}")
+            for isa in ("mmx","sse2"):
+                fast=main.parent/"plugins"/f"lib{stem}_{isa}_plugin.dylib"
+                if not fast.exists(): continue
+                slices=set(cmd("lipo",fast,"-archs").split())
+                if args.arch in slices: continue
+                require(slices=={"x86_64"},f"Unexpected slices for {fast.name}: {slices}")
+                excluded_accelerators[fast.name]=generic.name
+                fast.unlink()
     require((main.parent/"lib/libvlc.dylib").is_file(),"libvlc is missing")
     require(any((main.parent/"plugins").glob("*avcodec*")), "VLC decoder is missing")
+    # Nested-code locations must contain signed native code, not Java resources.
+    # Preserve both original jars byte-for-byte, and advertise their new data location
+    # to libbluray in MacFiles.prepare() rather than dropping the library's resources.
+    bdj=res/"VLC/bdj"
+    bdj.mkdir(parents=True,exist_ok=True)
+    for name in ("libbluray-j2se-1.3.2.jar","libbluray-awt-j2se-1.3.2.jar"):
+        src=main.parent/"plugins"/name
+        dst=bdj/name
+        if src.is_file(): shutil.move(src,dst)
+        require(dst.is_file() and dst.stat().st_size>100, f"Missing BD-J resource: {name}")
     notices=res/"ThirdPartyNotices"
     notices.mkdir(exist_ok=True)
     shutil.copyfile("LICENSE",notices/"ImpostorLegacy-LICENSE.txt")
@@ -134,7 +160,7 @@ def main():
     cmd("codesign","--force","--sign","-",app)
     cmd("codesign","--verify","--strict","--deep",app)
     stats.update({"git_commit":git("rev-parse","HEAD").decode().strip(),"asset_tree_sha256":sha.hexdigest(),
-                  "target_architecture":args.arch, "main_slices":cmd("lipo",main,"-archs").split(), f"{args.arch}_mach_objects":len(bins),"standalone_vlc_interfaces_not_used":UNUSED_VLC})
+                  "target_architecture":args.arch, "main_slices":cmd("lipo",main,"-archs").split(), f"{args.arch}_mach_objects":len(bins),"standalone_vlc_interfaces_not_used":UNUSED_VLC, "inapplicable_simd_with_native_replacements":excluded_accelerators})
     args.report.write_text(json.dumps(stats,indent=2)+"\n")
     print(json.dumps(stats,indent=2))
 if __name__=="__main__": main()

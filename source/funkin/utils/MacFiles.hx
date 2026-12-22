@@ -20,6 +20,10 @@ class MacFiles
 		if (!FileSystem.exists(Path.join([resources, "assets"])))
 			throw 'Game assets are missing from $resources. Move the entire .app, not its executable.';
 		Sys.setCwd(resources);
+		// Package the two optional BD-J data jars as resources, never unsigned executables.
+		// libbluray accepts its jar directory through LIBBLURAY_CP with a trailing slash.
+		var bdj = Path.join([resources, "VLC", "bdj"]);
+		if (Sys.getEnv("LIBBLURAY_CP") == null && FileSystem.exists(bdj)) Sys.putEnv("LIBBLURAY_CP", bdj + "/");
 		ready = true;
 		FileSystem.createDirectory(userContent());
 	}

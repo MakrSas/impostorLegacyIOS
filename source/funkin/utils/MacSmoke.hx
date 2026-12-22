@@ -24,6 +24,10 @@ class MacSmoke
 	static var sawIntro:Bool = false;
 	static var audioStart:Float = -1;
 	static var inputs:Int = 0;
+	static var initialHits = -1;
+	static var initialScore = 0;
+	static var notePulse = false;
+	static var noteConfirmed = false;
 	static var lastFrame:Float = 0;
 	static var restore:Bool = false;
 	static var done:Bool = false;
@@ -123,13 +127,37 @@ class MacSmoke
 				{
 					var t = p.audio.inst.time;
 					if (audioStart < 0) audioStart = t;
-					if (t-audioStart < 1300 || now-lastFrame < 1.5) return;
-					lastFrame = now;
+					if (t-audioStart < 1300) return;
 					if (!sawIntro || !stageNames.exists("FlashingState") || !stageNames.exists("TitleState")
 						|| !stageNames.exists("MainMenuState") || !stageNames.exists("StoryMenuState")
 						|| !PlayState.isStoryMode || !Mods.enabled.contains("securitydlc")
 						|| p.dad == null || p.boyfriend == null || p.strumLineNotes.length < 4
 						|| !StringTools.startsWith(PlayState.SONG.song.toLowerCase(), "sussus moogus")) return;
+					// No game-state writes: exercise an ordinary bound arrow key on an actual
+					// hittable chart note and require the game's own score/hit counters to change.
+					if (p.cpuControlled || p.practiceMode || p.playFields == null) return;
+					if (initialHits < 0) { initialHits = p.songHits; initialScore = p.songScore; }
+					if (!notePulse || p.songHits <= initialHits || p.songScore <= initialScore)
+					{
+						if (held != null || now-lastPulse < 1.0) return;
+						var keys = [KeyCode.LEFT, KeyCode.DOWN, KeyCode.UP, KeyCode.RIGHT];
+						for (field in p.playFields.members)
+							if (field != null && field.canInput())
+								for (dir in 0...4) for (note in field.getTapNotes(dir))
+									if (!note.ignoreNote && !note.hitCausesMiss && !note.blockHit && !note.ratingDisabled
+										&& Math.abs(p.getSongTime()-note.strumTime) < 70)
+									{
+										notePulse = true; tap(keys[dir], now); return;
+									}
+						return;
+					}
+					if (!noteConfirmed)
+					{
+						noteConfirmed = true;
+						Sys.println('LEGACY_QA_NOTE_HIT hits=${p.songHits} score=${p.songScore} botplay=${p.cpuControlled}');
+					}
+					if (now-lastFrame < 1.5) return;
+					lastFrame = now;
 					if (!capture()) return;
 					Sys.println('LEGACY_QA_PLAY_OK song=${PlayState.SONG.song} audio_ms=${t-audioStart} strums=${p.strumLineNotes.length} input_pulses=$inputs');
 					done = true;
