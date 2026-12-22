@@ -41,7 +41,7 @@ def cmd(*args):
     return subprocess.check_output(list(map(str,args)),text=True)
 def require(cond,msg):
     if not cond: raise ValueError(msg)
-def collect_deps(app,main):
+def collect_deps(app,main,arch):
     magic={"feedface","cefaedfe","feedfacf","cffaedfe","cafebabe","bebafeca","cafebabf","bfbafeca"}
     paths=[]
     macos=main.parent
@@ -52,15 +52,22 @@ def collect_deps(app,main):
             with p.open("rb") as f: prefix=f.read(4).hex()
             if prefix in magic: paths.append(p)
     require(main in paths, "main is not Mach-O")
-    for p in paths: cmd("lipo", "-verify_arch", "arm64", p)
+    # Xcode's lipo treats *all* arguments after -verify_arch as architecture names.
+    # Inspect the input first. Report all mismatched plug-ins in one audit pass.
+    wrong = []
+    for p in paths:
+        slices = cmd("lipo", p, "-archs").split()
+        if arch not in slices: wrong.append(f"{p.relative_to(app)}: {' '.join(slices)}")
+    require(not wrong, f"Missing {arch} slices (" + str(len(wrong)) + "): " + "; ".join(wrong[:30]))
+    cmd("lipo", main, "-verify_arch", arch)
     def expand(name,owner):
         return name.replace("@executable_path",str(macos)).replace("@loader_path",str(owner.parent))
     def rpaths(p):
-        return [Path(expand(i,p)).resolve() for i in re.findall(r"cmd LC_RPATH\s+cmdsize \d+\s+path (.+?) \(offset \d+\)",cmd("otool","-arch","arm64","-l",p))]
+        return [Path(expand(i,p)).resolve() for i in re.findall(r"cmd LC_RPATH\s+cmdsize \d+\s+path (.+?) \(offset \d+\)",cmd("otool","-arch",arch,"-l",p))]
     mainr=rpaths(main)
     for p in paths:
         dirs=mainr+rpaths(p)
-        for line in cmd("otool","-arch","arm64","-L",p).splitlines()[1:]:
+        for line in cmd("otool","-arch",arch,"-L",p).splitlines()[1:]:
             dep=line.strip().split(" (compatibility version")[0]
             if dep.startswith(("/System/Library/","/usr/lib/")): continue
             # The first output line in a dylib can be LC_ID_DYLIB (its own install name).
@@ -75,6 +82,7 @@ def collect_deps(app,main):
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--inventory",action="store_true")
+    parser.add_argument("--arch",choices=("arm64","x86_64"),default="arm64")
     parser.add_argument("--app",type=Path); parser.add_argument("--report",type=Path)
     args=parser.parse_args()
     paths=files()
@@ -120,13 +128,13 @@ def main():
             for file in version.iterdir():
                 if file.is_file() and file.name.lower().startswith(("license","copying","notice")):
                     shutil.copyfile(file,notices/f"{entry.name}-{file.name}")
-    bins=collect_deps(app,main)
+    bins=collect_deps(app,main,args.arch)
     for p in sorted(bins,key=lambda p:len(p.parts),reverse=True):
         if p!=main: cmd("codesign","--force","--sign","-",p)
     cmd("codesign","--force","--sign","-",app)
     cmd("codesign","--verify","--strict","--deep",app)
     stats.update({"git_commit":git("rev-parse","HEAD").decode().strip(),"asset_tree_sha256":sha.hexdigest(),
-                  "arm64_mach_objects":len(bins),"standalone_vlc_interfaces_not_used":UNUSED_VLC})
+                  "target_architecture":args.arch, "main_slices":cmd("lipo",main,"-archs").split(), f"{args.arch}_mach_objects":len(bins),"standalone_vlc_interfaces_not_used":UNUSED_VLC})
     args.report.write_text(json.dumps(stats,indent=2)+"\n")
     print(json.dumps(stats,indent=2))
 if __name__=="__main__": main()

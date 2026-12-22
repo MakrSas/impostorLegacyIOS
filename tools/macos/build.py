@@ -9,8 +9,13 @@ import sys
 import threading
 import time
 
-COMMAND = ["haxelib", "run", "lime", "build", "Project.xml", "mac", "-arm64", "-D",
-           "HXCPP_ARM64", "-D", "DLC", "-D", "legacy_mac_ci", "-release"]
+def command(arch):
+    if arch not in {"arm64", "x86_64"}:
+        raise ValueError(f"Unknown macOS architecture: {arch}")
+    return ["haxelib", "run", "lime", "build", "Project.xml", "mac",
+            "-arm64" if arch == "arm64" else "-64", "-D",
+            "HXCPP_ARM64" if arch == "arm64" else "HXCPP_M64", "-D", "DLC",
+            "-D", "legacy_mac_ci", "-release"]
 FATAL = re.compile(r"(^\s*(?:Error|Fatal error):\s|:\d+:\d+:\s+(?:fatal\s+)?error:"
                    r"|^Undefined symbols for architecture |^ld: (?:symbol\(s\) not found"
                    r"|library not found|framework not found))")
@@ -63,4 +68,4 @@ if __name__ == "__main__":
         assert run([sys.executable, "-c", "import time; print('Error: watchdog test', flush=True); time.sleep(20)"], grace=.2) != 0
         print("Build watchdog self-check passed.")
     else:
-        sys.exit(run(COMMAND))
+        sys.exit(run(command(sys.argv[1] if len(sys.argv) > 1 else "arm64")))

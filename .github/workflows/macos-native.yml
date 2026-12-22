@@ -15,8 +15,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {runner: macos-26, cpu: arm64, job: Apple Silicon native build and gameplay}
-          - {runner: macos-15-intel, cpu: x86_64, job: Intel host building the same arm64 app}
+          - {runner: macos-26, cpu: arm64, target: arm64, cache: legacy-macos-objects-v1, job: Apple Silicon native build and gameplay}
+          - {runner: macos-15-intel, cpu: x86_64, target: arm64, cache: legacy-macos-objects-v1, job: Intel host building the same arm64 app}
+          - {runner: macos-15-intel, cpu: x86_64, target: x86_64, cache: legacy-intel-objects-v1, job: Native Intel build and playable macOS checks}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 115
     env:
@@ -84,51 +85,51 @@ jobs:
         id: objects
         with:
           path: .legacy-hxcpp-cache
-          key: legacy-macos-objects-v1-${{ matrix.runner }}-${{ hashFiles('.hxpkg') }}-${{ github.sha }}
-          restore-keys: legacy-macos-objects-v1-${{ matrix.runner }}-${{ hashFiles('.hxpkg') }}-
+          key: ${{ matrix.cache }}-${{ matrix.runner }}-${{ hashFiles('.hxpkg') }}-${{ github.sha }}
+          restore-keys: ${{ matrix.cache }}-${{ matrix.runner }}-${{ hashFiles('.hxpkg') }}-
       - name: Compile the real desktop game and bundled Security DLC
         id: game
         run: |
           set -euo pipefail
           mkdir -p .legacy-hxcpp-cache
           python3 tools/macos/build.py --self-test
-          HXCPP_COMPILE_CACHE="$GITHUB_WORKSPACE/.legacy-hxcpp-cache" python3 tools/macos/build.py
+          HXCPP_COMPILE_CACHE="$GITHUB_WORKSPACE/.legacy-hxcpp-cache" python3 tools/macos/build.py "${{ matrix.target }}"
       - name: Keep hxcpp objects for follow-up builds after a compiler error
         if: "!cancelled() && steps.game.outcome != 'skipped' && steps.objects.outputs.cache-hit != 'true'"
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: .legacy-hxcpp-cache
-          key: legacy-macos-objects-v1-${{ matrix.runner }}-${{ hashFiles('.hxpkg') }}-${{ github.sha }}
+          key: ${{ matrix.cache }}-${{ matrix.runner }}-${{ hashFiles('.hxpkg') }}-${{ github.sha }}
       - name: Audit every tracked asset, Mach-O, and runtime dependency, then sign
         run: |
           set -euo pipefail
           mkdir -p port-qa
           app="$(find export/release -name ImpostorLegacy.app -type d -print -quit)"
           test -n "$app"
-          python3 tools/macos/package.py --app "$app" --report port-qa/manifest.json
-          ditto -c -k --sequesterRsrc --keepParent "$app" ImpostorLegacy-macOS-arm64.zip
-          shasum -a 256 ImpostorLegacy-macOS-arm64.zip > SHA256SUMS.txt
+          python3 tools/macos/package.py --app "$app" --arch "${{ matrix.target }}" --report port-qa/manifest.json
+          ditto -c -k --sequesterRsrc --keepParent "$app" ImpostorLegacy-macOS-${{ matrix.target }}.zip
+          shasum -a 256 ImpostorLegacy-macOS-${{ matrix.target }}.zip > SHA256SUMS.txt
       - name: Launch the distribution archive, play a real Story song and test saves after relaunch
-        if: matrix.cpu == 'arm64'
+        if: matrix.cpu == matrix.target
         timeout-minutes: 10
         run: |
           set -euo pipefail
           testdir="$(mktemp -d "$RUNNER_TEMP/Legacy Smoke With Spaces.XXXXXX")"
-          ditto -x -k ImpostorLegacy-macOS-arm64.zip "$testdir"
+          ditto -x -k ImpostorLegacy-macOS-${{ matrix.target }}.zip "$testdir"
           app="$(find "$testdir" -name ImpostorLegacy.app -type d -print -quit)"
           python3 tools/macos/smoke.py "$app" port-qa
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always() && !cancelled()
         with:
-          name: macOS-QA-${{ matrix.cpu }}
+          name: macOS-QA-${{ matrix.runner }}-to-${{ matrix.target }}
           path: port-qa
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: ${{ matrix.cpu == 'arm64' && 'VS-IMPOSTOR-LEGACY-macOS-arm64' || 'VS-IMPOSTOR-LEGACY-arm64-crossbuilt-NOT-runtime-tested' }}
+          name: ${{ matrix.cpu == matrix.target && format('VS-IMPOSTOR-LEGACY-macOS-{0}', matrix.target) || 'VS-IMPOSTOR-LEGACY-arm64-crossbuilt-NOT-runtime-tested' }}
           path: |
-            ImpostorLegacy-macOS-arm64.zip
+            ImpostorLegacy-macOS-${{ matrix.target }}.zip
             SHA256SUMS.txt
           if-no-files-found: error
           compression-level: 0
