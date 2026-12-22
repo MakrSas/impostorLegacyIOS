@@ -154,13 +154,26 @@ def main():
             for file in version.iterdir():
                 if file.is_file() and file.name.lower().startswith(("license","copying","notice")):
                     shutil.copyfile(file,notices/f"{entry.name}-{file.name}")
+    # Lime copies signing *input* alongside Info.plist. A stray file in Contents/ is
+    # interpreted as nested code. Use the actual upstream App Sandbox entitlement
+    # for the outer signature; don't discard it or loosen security to get a launch.
+    template=app/"Contents/Entitlements.plist"
+    signing_input=args.report.parent/"macos-entitlements.plist"
+    if template.is_file(): shutil.move(template,signing_input)
+    require(signing_input.is_file(),"Lime signing entitlements are missing")
+    expected_entitlements=plistlib.loads(signing_input.read_bytes())
+    require(expected_entitlements.get("com.apple.security.app-sandbox") is True,
+            "The original macOS App Sandbox entitlement is missing")
     bins=collect_deps(app,main,args.arch)
     for p in sorted(bins,key=lambda p:len(p.parts),reverse=True):
         if p!=main: cmd("codesign","--force","--sign","-",p)
-    cmd("codesign","--force","--sign","-",app)
+    cmd("codesign","--force","--sign","-","--entitlements",signing_input,app)
     cmd("codesign","--verify","--strict","--deep",app)
+    obtained=subprocess.check_output(["codesign","-d","--entitlements","-",str(app)],
+                                     stderr=subprocess.DEVNULL)
+    require(plistlib.loads(obtained)==expected_entitlements,"Signed entitlements differ from Lime's input")
     stats.update({"git_commit":git("rev-parse","HEAD").decode().strip(),"asset_tree_sha256":sha.hexdigest(),
-                  "target_architecture":args.arch, "main_slices":cmd("lipo",main,"-archs").split(), f"{args.arch}_mach_objects":len(bins),"standalone_vlc_interfaces_not_used":UNUSED_VLC, "inapplicable_simd_with_native_replacements":excluded_accelerators})
+                  "signed_entitlements":expected_entitlements, "target_architecture":args.arch, "main_slices":cmd("lipo",main,"-archs").split(), f"{args.arch}_mach_objects":len(bins),"standalone_vlc_interfaces_not_used":UNUSED_VLC, "inapplicable_simd_with_native_replacements":excluded_accelerators})
     args.report.write_text(json.dumps(stats,indent=2)+"\n")
     print(json.dumps(stats,indent=2))
 if __name__=="__main__": main()
