@@ -169,7 +169,7 @@ def main():
         if p!=main: cmd("codesign","--force","--sign","-",p)
     cmd("codesign","--force","--sign","-","--entitlements",signing_input,app)
     cmd("codesign","--verify","--strict","--deep",app)
-    obtained=subprocess.check_output(["codesign","-d","--entitlements","-",str(app)],
+    obtained=subprocess.check_output(["codesign","--display","--entitlements","-","--xml",str(app)],
                                      stderr=subprocess.DEVNULL)
     require(plistlib.loads(obtained)==expected_entitlements,"Signed entitlements differ from Lime's input")
     stats.update({"git_commit":git("rev-parse","HEAD").decode().strip(),"asset_tree_sha256":sha.hexdigest(),
