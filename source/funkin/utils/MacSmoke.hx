@@ -28,6 +28,9 @@ class MacSmoke
 	static var initialScore = 0;
 	static var notePulse = false;
 	static var noteConfirmed = false;
+	static var storyMovie = false;
+	static var dialogueInput = false;
+	static var lastStatus:Float = -1000;
 	static var lastFrame:Float = 0;
 	static var restore:Bool = false;
 	static var done:Bool = false;
@@ -123,6 +126,32 @@ class MacSmoke
 				if (now-since > .8) tap(StoryMenuState.currentNode == "root" ? KeyCode.RIGHT : KeyCode.RETURN, now);
 			case "PlayState":
 				var p:PlayState = cast FlxG.state;
+				var countdown:Bool = @:privateAccess p.startedCountdown;
+				if (now-lastStatus > 12)
+				{
+					lastStatus = now;
+					var inst = p.audio == null ? null : p.audio.inst;
+					Sys.println('LEGACY_QA_PLAY_STATE song=${PlayState.SONG.song} cutscene=${p.inCutscene} countdown=$countdown '
+						+ 'audio=${inst != null && inst.playing} ms=${inst == null ? -1 : inst.time} hits=${p.songHits} score=${p.songScore}');
+				}
+				if (!countdown && now-since > 2.5)
+				{
+					// Week 1's actual song script plays a movie, then waits for ACCEPT on 15 lines.
+					// Use the original game inputs: BACK skips a playing movie, SPACE reads the dialogue.
+					var moviePlaying = false;
+					for (v in FunkinVideoSprite.instances)
+						if (v != null && v.exists && v.playing && v.time > .2) { moviePlaying = true; break; }
+					if (moviePlaying)
+					{
+						if (!storyMovie) { storyMovie=true; Sys.println("LEGACY_QA_STORY_MOVIE"); }
+						tap(KeyCode.ESCAPE, now);
+					}
+					else if (p.inCutscene)
+					{
+						if (!dialogueInput) { dialogueInput=true; Sys.println("LEGACY_QA_STORY_DIALOGUE"); }
+						tap(KeyCode.SPACE, now);
+					}
+				}
 				if (p.audio != null && p.audio.inst != null && p.audio.inst.playing && p.audio.inst.time > 0)
 				{
 					var t = p.audio.inst.time;
