@@ -80,8 +80,25 @@ jobs:
         with:
           path: .haxelib
           key: legacy-macos-${{ matrix.runner }}-apple-target-tools-v3-${{ hashFiles('.hxpkg') }}
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        id: objects
+        with:
+          path: .legacy-hxcpp-cache
+          key: legacy-macos-objects-v1-${{ matrix.runner }}-${{ hashFiles('.hxpkg') }}-${{ github.sha }}
+          restore-keys: legacy-macos-objects-v1-${{ matrix.runner }}-${{ hashFiles('.hxpkg') }}-
       - name: Compile the real desktop game and bundled Security DLC
-        run: haxelib run lime build Project.xml mac -arm64 -D HXCPP_ARM64 -D DLC -D legacy_mac_ci -release
+        id: game
+        run: |
+          set -euo pipefail
+          mkdir -p .legacy-hxcpp-cache
+          python3 tools/macos/build.py --self-test
+          HXCPP_COMPILE_CACHE="$GITHUB_WORKSPACE/.legacy-hxcpp-cache" python3 tools/macos/build.py
+      - name: Keep hxcpp objects for follow-up builds after a compiler error
+        if: "!cancelled() && steps.game.outcome != 'skipped' && steps.objects.outputs.cache-hit != 'true'"
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: .legacy-hxcpp-cache
+          key: legacy-macos-objects-v1-${{ matrix.runner }}-${{ hashFiles('.hxpkg') }}-${{ github.sha }}
       - name: Audit every tracked asset, Mach-O, and runtime dependency, then sign
         run: |
           set -euo pipefail
